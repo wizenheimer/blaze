@@ -90,7 +90,7 @@ func NewQueryBuilder(index *InvertedIndex) *QueryBuilder {
 // O(1) bitmap lookup - no skip list traversal needed!
 func (qb *QueryBuilder) Term(term string) *QueryBuilder {
 	// Analyze the term (lowercase, stem, etc.)
-	tokens := Analyze(term)
+	tokens := qb.index.analyze(term)
 	if len(tokens) == 0 {
 		// Empty term - push empty bitmap
 		qb.pushBitmap(roaring.NewBitmap())
@@ -133,7 +133,7 @@ func (qb *QueryBuilder) Term(term string) *QueryBuilder {
 func (qb *QueryBuilder) Phrase(phrase string) *QueryBuilder {
 	// Analyze the phrase to match what was indexed
 	// This converts "Machine Learning" to "machin learn" etc.
-	tokens := Analyze(phrase)
+	tokens := qb.index.analyze(phrase)
 	if len(tokens) == 0 {
 		qb.pushBitmap(roaring.NewBitmap())
 		return qb

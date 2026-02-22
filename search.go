@@ -647,7 +647,7 @@ func (idx *InvertedIndex) calculateBM25Score(docID int, queryTerms []string) flo
 func (idx *InvertedIndex) RankBM25(query string, maxResults int) []Match {
 	slog.Info("BM25 ranking", slog.String("query", query))
 
-	tokens := Analyze(query)
+	tokens := idx.analyze(query)
 	if len(tokens) == 0 {
 		return []Match{}
 	}
@@ -790,7 +790,7 @@ func (idx *InvertedIndex) RankProximity(query string, maxResults int) []Match {
 	slog.Info("proximity ranking", slog.String("query", query))
 
 	// STEP 1: Tokenize the query (same as indexing)
-	tokens := Analyze(query)
+	tokens := idx.analyze(query)
 	if len(tokens) == 0 {
 		// Empty query → no results
 		return []Match{}
