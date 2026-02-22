@@ -35,18 +35,23 @@ package blaze
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	snowballeng "github.com/kljensen/snowball/english"
 )
+
+// TokenizerFunc converts raw text into tokens before the analyzer pipeline runs.
+type TokenizerFunc func(string) []string
 
 // AnalyzerConfig holds configuration options for text analysis
 //
 // This allows customization of the analysis pipeline without modifying code.
 // Future enhancements could add language support, custom stopwords, etc.
 type AnalyzerConfig struct {
-	MinTokenLength  int  // Minimum token length to keep (default: 2)
-	EnableStemming  bool // Whether to apply stemming (default: true)
-	EnableStopwords bool // Whether to remove stopwords (default: true)
+	Tokenizer       TokenizerFunc // Optional tokenizer override (default: tokenize)
+	MinTokenLength  int           // Minimum token length to keep (default: 2)
+	EnableStemming  bool          // Whether to apply stemming (default: true)
+	EnableStopwords bool          // Whether to remove stopwords (default: true)
 }
 
 // DefaultConfig returns the standard analyzer configuration
@@ -55,6 +60,18 @@ func DefaultConfig() AnalyzerConfig {
 		MinTokenLength:  2,
 		EnableStemming:  true,
 		EnableStopwords: true,
+	}
+}
+
+// DefaultCJKConfig returns a basic analyzer config suitable for CJK code-point search.
+//
+// This uses rune-by-rune tokenization and disables English-specific filters.
+func DefaultCJKConfig() AnalyzerConfig {
+	return AnalyzerConfig{
+		Tokenizer:       UnicodeCodePointTokenizer,
+		MinTokenLength:  1,
+		EnableStemming:  false,
+		EnableStopwords: false,
 	}
 }
 
@@ -84,7 +101,12 @@ func Analyze(text string) []string {
 //	config := AnalyzerConfig{MinTokenLength: 3, EnableStemming: false}
 //	tokens := AnalyzeWithConfig("The quick brown fox", config)
 func AnalyzeWithConfig(text string, config AnalyzerConfig) []string {
-	tokens := tokenize(text)
+	tokenizer := config.Tokenizer
+	if tokenizer == nil {
+		tokenizer = tokenize
+	}
+
+	tokens := tokenizer(text)
 	tokens = lowercaseFilter(tokens)
 
 	if config.EnableStopwords {
@@ -97,6 +119,18 @@ func AnalyzeWithConfig(text string, config AnalyzerConfig) []string {
 		tokens = stemmerFilter(tokens)
 	}
 
+	return tokens
+}
+
+// UnicodeCodePointTokenizer splits text into individual Unicode code points,
+// keeping only letters and numbers and discarding punctuation/whitespace.
+func UnicodeCodePointTokenizer(text string) []string {
+	tokens := make([]string, 0, utf8.RuneCountInString(text))
+	for _, r := range text {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) {
+			tokens = append(tokens, string(r))
+		}
+	}
 	return tokens
 }
 

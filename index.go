@@ -131,6 +131,8 @@ type DocumentStats struct {
 // ═══════════════════════════════════════════════════════════════════════════════
 type InvertedIndex struct {
 	mu sync.Mutex // Protects against concurrent access
+	// AnalyzerConfig controls tokenization/normalization for indexing and queries.
+	AnalyzerConfig AnalyzerConfig
 
 	// DOCUMENT-LEVEL STORAGE (for fast document lookups and boolean queries)
 	DocBitmaps map[string]*roaring.Bitmap // Term → Bitmap of document IDs
@@ -149,14 +151,24 @@ type InvertedIndex struct {
 
 // NewInvertedIndex creates a new empty inverted index with hybrid storage and BM25 support
 func NewInvertedIndex() *InvertedIndex {
+	return NewInvertedIndexWithAnalyzer(DefaultConfig())
+}
+
+// NewInvertedIndexWithAnalyzer creates a new empty inverted index with a custom analyzer config.
+func NewInvertedIndexWithAnalyzer(config AnalyzerConfig) *InvertedIndex {
 	return &InvertedIndex{
-		DocBitmaps:   make(map[string]*roaring.Bitmap), // Initialize document-level bitmaps
-		PostingsList: make(map[string]SkipList),        // Initialize position-level skip lists
-		DocStats:     make(map[int]DocumentStats),
-		TotalDocs:    0,
-		TotalTerms:   0,
-		BM25Params:   DefaultBM25Parameters(),
+		AnalyzerConfig: config,
+		DocBitmaps:     make(map[string]*roaring.Bitmap), // Initialize document-level bitmaps
+		PostingsList:   make(map[string]SkipList),        // Initialize position-level skip lists
+		DocStats:       make(map[int]DocumentStats),
+		TotalDocs:      0,
+		TotalTerms:     0,
+		BM25Params:     DefaultBM25Parameters(),
 	}
+}
+
+func (idx *InvertedIndex) analyze(text string) []string {
+	return AnalyzeWithConfig(text, idx.AnalyzerConfig)
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -215,7 +227,7 @@ func (idx *InvertedIndex) Index(docID int, document string) {
 
 	// STEP 1: Break document into searchable tokens
 	// Example: "The Quick Brown Fox!" → ["quick", "brown", "fox"]
-	tokens := Analyze(document)
+	tokens := idx.analyze(document)
 
 	// STEP 2: Initialize document statistics
 	docStats := DocumentStats{
