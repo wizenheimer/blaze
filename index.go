@@ -413,3 +413,98 @@ func (idx *InvertedIndex) Previous(token string, currentPos Position) (Position,
 	prevPos, _ := skipList.FindLessThan(currentPos)
 	return prevPos, nil
 }
+
+// Upsert inserts a new document into the index or replaces the existing one
+// for the given document ID. The operation updates postings, bitmaps,
+// and BM25-related document statistics atomically under the index lock.
+func (idx *InvertedIndex) Upsert(docID int, document string) {
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+
+	_, existed := idx.DocStats[docID]
+	if existed {
+		idx.removeDocumentUnlocked(docID)
+	}
+	idx.indexDocumentUnlocked(docID, document)
+}
+
+// removeDocumentUnlocked removes all indexed data associated with the given
+// document ID, including postings, bitmaps, and BM25 statistics.
+// The caller must hold idx.mutex
+// It returns false if the document is not present in the index.
+func (idx *InvertedIndex) removeDocumentUnlocked(docID int) bool {
+	stats, ok := idx.DocStats[docID]
+	if !ok {
+		return false
+	}
+
+	for term := range stats.TermFreqs {
+		idx.removeDocumentPostingsForTerm(term, docID)
+	}
+
+	idx.TotalDocs--
+	idx.TotalTerms -= int64(stats.Length)
+	delete(idx.DocStats, docID)
+	return true
+}
+
+// indexDocumentUnlocked tokenizes and indexes the document content, updates
+// per-term postings, document bitmaps, and BM25 document statistics.
+// The caller must hold idx.mu.
+func (idx *InvertedIndex) indexDocumentUnlocked(docID int, document string) {
+	tokens := Analyze(document)
+
+	docStats := DocumentStats{
+		DocID:     docID,
+		Length:    len(tokens),
+		TermFreqs: make(map[string]int),
+	}
+
+	for position, token := range tokens {
+		idx.indexToken(token, docID, position)
+		docStats.TermFreqs[token]++
+	}
+
+	idx.DocStats[docID] = docStats
+	idx.TotalDocs++
+	idx.TotalTerms += int64(len(tokens))
+}
+
+// removeDocumentPostingsForTerm removes all positional entries of the given
+// term for the specified document ID. If the term no longer has postings,
+// the corresponding posting list and bitmap are removed as well.
+func (idx *InvertedIndex) removeDocumentPostingsForTerm(term string, docID int) {
+	skipList, exists := idx.PostingsList[term]
+	if !exists {
+		return
+	}
+
+	var toRemove []Position
+	cur := skipList.Head
+	for cur != nil && cur.Tower[0] != nil {
+		cur = cur.Tower[0]
+		if cur.Key.DocumentID == docID {
+			toRemove = append(toRemove, cur.Key)
+		} else if cur.Key.DocumentID > docID {
+			break
+		}
+	}
+
+	for _, p := range toRemove {
+		skipList.Delete(p)
+	}
+
+	if skipList.Head == nil || skipList.Head.Tower[0] == nil {
+		delete(idx.PostingsList, term)
+		delete(idx.DocBitmaps, term)
+		return
+	}
+
+	idx.PostingsList[term] = skipList
+	if bm := idx.DocBitmaps[term]; bm != nil {
+		bm.Remove(uint32(docID))
+		if bm.IsEmpty() {
+			delete(idx.DocBitmaps, term)
+		}
+	}
+}
